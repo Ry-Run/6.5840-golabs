@@ -176,7 +176,7 @@ func (rf *Raft) GetState() (int, bool) {
 	// Your code here (3A).
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
-	return rf.CurrentTerm, rf.state == Leader
+	return rf.CurrentTerm, !(rf.dead == 1) && rf.state == Leader
 }
 
 // save Raft's persistent state to stable storage,
@@ -946,6 +946,7 @@ func (rf *Raft) Kill() {
 	atomic.StoreInt32(&rf.dead, 1)
 	// Your code here, if desired.
 	close(rf.timerStopChan)
+	close(rf.applyCh)
 	if rf.electionTimer != nil {
 		rf.electionTimer.Stop()
 	}
@@ -1027,7 +1028,7 @@ func (rf *Raft) applierLoop() {
 				for k := range pendingMsg {
 					if k <= lastApplied {
 						delete(pendingMsg, k)
-						DPrintf("S%v 清理挂起的日志 index=%v", rf.me, k)
+						log.Printf("S%v 清理挂起的日志 index=%v", rf.me, k)
 					}
 				}
 			} else {

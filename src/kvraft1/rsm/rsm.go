@@ -1,25 +1,31 @@
 package rsm
 
 import (
+	"log"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"6.5840/kvsrv1/rpc"
 	"6.5840/labrpc"
 	"6.5840/raft1"
 	"6.5840/raftapi"
 	"6.5840/tester1"
-
 )
 
 var useRaftStateMachine bool // to plug in another raft besided raft1
-
 
 type Op struct {
 	// Your definitions here.
 	// Field names must start with capital letters,
 	// otherwise RPC will break.
+	Me      int
+	Id      int64
+	Req     any
+	Rep     any
+	Term    int
+	repChan chan Op
 }
-
 
 // A server (i.e., ../server.go) that wants to replicate itself calls
 // MakeRSM and must implement the StateMachine interface.  This
@@ -41,6 +47,8 @@ type RSM struct {
 	maxraftstate int // snapshot if log grows this big
 	sm           StateMachine
 	// Your definitions here.
+	seq        int64
+	noticeChan chan Op
 }
 
 // servers[] contains the ports of the set of
@@ -64,17 +72,21 @@ func MakeRSM(servers []*labrpc.ClientEnd, me int, persister *tester.Persister, m
 		maxraftstate: maxraftstate,
 		applyCh:      make(chan raftapi.ApplyMsg),
 		sm:           sm,
+		seq:          0,
+		noticeChan:   make(chan Op, 1),
 	}
 	if !useRaftStateMachine {
 		rsm.rf = raft.Make(servers, me, persister, rsm.applyCh)
 	}
+
+	go rsm.reader()
+
 	return rsm
 }
 
 func (rsm *RSM) Raft() raftapi.Raft {
 	return rsm.rf
 }
-
 
 // Submit a command to Raft, and wait for it to be committed.  It
 // should return ErrWrongLeader if client should find new leader and
@@ -86,5 +98,64 @@ func (rsm *RSM) Submit(req any) (rpc.Err, any) {
 	// is the argument to Submit and id is a unique id for the op.
 
 	// your code here
+	term, isLeader := rsm.rf.GetState()
+	op := Op{
+		Me:  rsm.me,
+		Id:  atomic.AddInt64(&rsm.seq, 1),
+		Req: req, Term: term,
+		repChan: make(chan Op, 1),
+	}
+	_, term, isLeader = rsm.rf.Start(op)
+
+	checkTerm := term
+	killed := false
+	for !killed && isLeader && term == checkTerm {
+		log.Printf("RSM%v Submit op=%+v", rsm.me, op)
+		select {
+		case res, ok := <-op.repChan:
+			// 读取 applyChannel
+			if ok {
+				log.Printf("RSM%v read req=%+v, rep=%+v", rsm.me, res.Req, res.Rep)
+				return rpc.OK, res.Rep
+			}
+		case <-rsm.noticeChan:
+			killed = true
+		case <-time.After(time.Second):
+			log.Printf("RSM%v read res超时", rsm.me)
+		}
+		checkTerm, isLeader = rsm.rf.GetState()
+	}
+	log.Printf("RSM%v 不再是 leader", rsm.me)
 	return rpc.ErrWrongLeader, nil // i'm dead, try another server.
+}
+
+func (rsm *RSM) reader() {
+	defer close(rsm.noticeChan)
+	for msg := range rsm.applyCh {
+		if msg.CommandValid {
+			// 参数和返回值要和 Submit 参数和返回值 相同
+			op := msg.Command.(Op)
+			rep := rsm.sm.DoOp(op.Req)
+
+			// 检查是否需要快照
+			if rsm.checkLogSize() {
+				snapshot := rsm.sm.Snapshot()
+				rsm.rf.Snapshot(msg.CommandIndex, snapshot)
+			}
+
+			if _, isLeader := rsm.rf.GetState(); isLeader {
+				go func() {
+					op.repChan <- Op{Me: op.Me, Id: op.Id, Req: op.Req, Rep: rep, Term: op.Term}
+				}()
+			}
+		} else {
+			// 快照
+			rsm.sm.Restore(msg.Snapshot)
+		}
+	}
+}
+
+// 检查是否需要快照
+func (rsm *RSM) checkLogSize() bool {
+	return rsm.maxraftstate > 0 && rsm.rf.PersistBytes() > rsm.maxraftstate
 }
