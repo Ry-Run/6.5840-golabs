@@ -240,7 +240,7 @@ func (rf *Raft) readPersist(data []byte) {
 		d.Decode(&Log) != nil ||
 		d.Decode(&LastIncludedIndex) != nil ||
 		d.Decode(&LastIncludedTerm) != nil {
-		log.Printf("解码失败 in readPersist")
+		DPrintf("解码失败 in readPersist")
 		return
 	}
 
@@ -274,11 +274,11 @@ func (rf *Raft) Snapshot(index int, snapshot []byte) {
 	rf.Snap.Snapshot = snapshot
 	rf.Snap.LastIncludedIndex = index
 	rf.Snap.LastIncludedTerm = rf.Log.getEntry(index).Term
-	log.Printf("S%v 制作快照前的 log: %v, index=%v, index0=%v", rf.me, rf.Log.Entries, index, rf.Log.Index0)
+	DPrintf("S%v 制作快照前的 log: %v, index=%v, index0=%v", rf.me, rf.Log.Entries, index, rf.Log.Index0)
 	offset := index - rf.Log.Index0
 	rf.Log.Entries = rf.Log.Entries[offset:] // 第一个日志是 dummy
 	rf.Log.Index0 = index
-	log.Printf("S%v 制作快照后的 log: %v, index0=%v", rf.me, rf.Log.Entries, index)
+	DPrintf("S%v 制作快照后的 log: %v, index0=%v", rf.me, rf.Log.Entries, index)
 
 	rf.persist()
 }
@@ -301,7 +301,7 @@ func (rf *Raft) applySnapshot() {
 			rf.applyEvents <- LogEvent{isSnapshot: true, snapshot: snapshot, lastIncludedTerm: term, lastIncludedIndex: index}
 		}()
 	}
-	log.Printf("follower S%v 安装快照完成: LastIncludedTerm=%v, LastIncludedIndex=%v", rf.me, term, index)
+	DPrintf("follower S%v 安装快照完成: LastIncludedTerm=%v, LastIncludedIndex=%v", rf.me, term, index)
 }
 
 // example code to send a RequestVote RPC to a server.
@@ -471,7 +471,7 @@ func (rf *Raft) VoteResponseHandler(e VoteResponseEvent) {
 				rf.nextIndex[i] = lastIndex + 1
 				rf.matchIndex[i] = 0
 				// 开始复制日志的协程
-				log.Printf("leader s%v 启动日志复制、心跳协程", rf.me)
+				DPrintf("leader s%v 启动日志复制、心跳协程", rf.me)
 				go rf.replicateLog(i)
 			}
 		}
@@ -526,14 +526,14 @@ func (rf *Raft) replicateLog(peer int) {
 				result = res
 			// 超时立即重发，不要等待，否则极端环境下无法达成一致
 			case <-time.After(heartbeatInterval):
-				log.Printf("S%v 发送 InstallSnapshot RPC 到 S%v 超时，稍后重试", rf.me, peer)
+				DPrintf("S%v 发送 InstallSnapshot RPC 到 S%v 超时，稍后重试", rf.me, peer)
 				continue
 			}
 
 			rf.mu.Lock()
 			if result.ok {
 				if result.reply.Term > rf.CurrentTerm {
-					log.Printf("S%v 的 term 更大，Leader S%v 退位", peer, rf.me)
+					DPrintf("S%v 的 term 更大，Leader S%v 退位", peer, rf.me)
 					rf.state = Follower
 					rf.CurrentTerm = result.reply.Term
 					rf.VotedFor = -1
@@ -549,7 +549,7 @@ func (rf *Raft) replicateLog(peer int) {
 				rf.matchIndex[peer] = rf.Snap.LastIncludedIndex
 			} else {
 				// RPC 失败，等待一段时间后重试
-				log.Printf("S%v 发送InstallSnapshot RPC 到 S%v 失败，等待一段时间后重试", rf.me, peer)
+				DPrintf("S%v 发送InstallSnapshot RPC 到 S%v 失败，等待一段时间后重试", rf.me, peer)
 			}
 			rf.mu.Unlock()
 			continue
@@ -570,7 +570,7 @@ func (rf *Raft) replicateLog(peer int) {
 			s = "心跳"
 		}
 
-		log.Printf("S%v 发送%s到 S%v, PrevLogIndex: %v, PrevLogTerm: %v, commitIndex:%v", rf.me, s, peer, PrevLogIndex, PrevLogTerm, rf.commitIndex)
+		DPrintf("S%v 发送%s到 S%v, PrevLogIndex: %v, PrevLogTerm: %v, commitIndex:%v", rf.me, s, peer, PrevLogIndex, PrevLogTerm, rf.commitIndex)
 		args := AppendEntriesArgs{
 			rf.CurrentTerm,
 			rf.me,
@@ -602,13 +602,13 @@ func (rf *Raft) replicateLog(peer int) {
 			result = res
 		// 超时立即重发，不要等待，否则极端环境下无法达成一致
 		case <-time.After(heartbeatInterval):
-			log.Printf("S%v 发送%s RPC 到 S%v 超时，稍后重试", rf.me, s, peer)
+			DPrintf("S%v 发送%s RPC 到 S%v 超时，稍后重试", rf.me, s, peer)
 			continue
 		}
 
 		if !result.ok {
 			// RPC 失败，等待一段时间后重试
-			log.Printf("S%v 发送%s RPC 到 S%v 失败，等待一段时间后重试", rf.me, s, peer)
+			DPrintf("S%v 发送%s RPC 到 S%v 失败，等待一段时间后重试", rf.me, s, peer)
 			continue
 		}
 
@@ -616,10 +616,10 @@ func (rf *Raft) replicateLog(peer int) {
 		rf.mu.Lock()
 
 		reply := result.reply
-		log.Printf("leader S%v 收到 S%v 的追加日志响应: %+v", rf.me, peer, reply)
+		DPrintf("leader S%v 收到 S%v 的追加日志响应: %+v", rf.me, peer, reply)
 		// 如果 follower 任期比我大，则主动退位
 		if reply.Term > rf.CurrentTerm {
-			log.Printf("S%v 的 term 更大，Leader S%v 退位", peer, rf.me)
+			DPrintf("S%v 的 term 更大，Leader S%v 退位", peer, rf.me)
 			rf.state = Follower
 			rf.CurrentTerm = reply.Term
 			rf.VotedFor = -1
@@ -642,15 +642,15 @@ func (rf *Raft) replicateLog(peer int) {
 			// 可以更新  nextIndex 和 matchIndex
 			rf.nextIndex[peer] = commitIndex + 1
 			rf.matchIndex[peer] = commitIndex
-			log.Printf("Leader S%v 设置 S%v 的 nextIndex=%v, matchIndex=%v, entries=%+v", rf.me, peer, commitIndex+1, commitIndex, rf.Log.Entries)
-			//log.Printf("Leader S%v 设置 S%v 的 nextIndex=%v, matchIndex=%v", rf.me, peer, PrevLogIndex + 1, PrevLogIndex)
+			DPrintf("Leader S%v 设置 S%v 的 nextIndex=%v, matchIndex=%v, entries=%+v", rf.me, peer, commitIndex+1, commitIndex, rf.Log.Entries)
+			//DPrintf("Leader S%v 设置 S%v 的 nextIndex=%v, matchIndex=%v", rf.me, peer, PrevLogIndex + 1, PrevLogIndex)
 			rf.leaderCommitAndApplyLog(commitIndex, rf.Log.getEntry(commitIndex).Term)
 		} else {
 			conflictTerm := reply.XTerm
 			if conflictTerm == -1 {
 				// case 3: Follower 的日志太短
 				rf.nextIndex[peer] = max(reply.XLen, 1)
-				log.Printf("Leader S%v 设置 S%v 的 nextIndex=%v", rf.me, peer, max(reply.XLen, 1))
+				DPrintf("Leader S%v 设置 S%v 的 nextIndex=%v", rf.me, peer, max(reply.XLen, 1))
 			} else {
 				peerNextIndex := -1
 				for i := len(rf.Log.Entries); i > 0; i-- {
@@ -692,7 +692,7 @@ func (rf *Raft) replicateLog(peer int) {
 
 func (rf *Raft) AppendEntriesHandler(e AppendEntriesEvent) {
 	defer close(e.done)
-	log.Printf("Term=%v 的 S%v 收到 Term=%v 的 S%v 的追加日志请求: %+v", rf.CurrentTerm, rf.me, e.args.Term, e.args.LeaderId, e.args)
+	DPrintf("Term=%v 的 S%v 收到 Term=%v 的 S%v 的追加日志请求: %+v", rf.CurrentTerm, rf.me, e.args.Term, e.args.LeaderId, e.args)
 
 	// 无论如何 term 应该先保证，这意味着一个时代的开始
 	if e.args.Term < rf.CurrentTerm {
@@ -722,7 +722,7 @@ func (rf *Raft) AppendEntriesHandler(e AppendEntriesEvent) {
 	rf.resetElectionTimer(250, 400)
 
 	if !rf.Log.isSameLogEntry(prevLogIndex, prevLogTerm) {
-		log.Printf("S%v 日志不一致，entries=%+v", rf.me, rf.Log.Entries)
+		DPrintf("S%v 日志不一致，entries=%+v", rf.me, rf.Log.Entries)
 		e.reply.Success = false
 
 		// prevLogIndex 超出 Follower 日志范围
@@ -739,8 +739,8 @@ func (rf *Raft) AppendEntriesHandler(e AppendEntriesEvent) {
 		ConflictTerm := entry.Term
 		e.reply.XTerm = ConflictTerm
 		for i := prevLogIndex - rf.Log.Index0; i >= 0; i-- {
-			log.Printf("S%v 回溯日志, i=%v, entry=%v, PrevLogTerm=%v", rf.me, i, entry, prevLogTerm)
-			//log.Printf("S%v 回溯日志, i=%v,  =%v", rf.me, i, prevLogTerm)
+			DPrintf("S%v 回溯日志, i=%v, entry=%v, PrevLogTerm=%v", rf.me, i, entry, prevLogTerm)
+			//DPrintf("S%v 回溯日志, i=%v,  =%v", rf.me, i, prevLogTerm)
 			if entries[i-1].Term != ConflictTerm {
 				e.reply.XIndex = i + rf.Log.Index0
 				// 立即删除冲突的日志
@@ -749,7 +749,7 @@ func (rf *Raft) AppendEntriesHandler(e AppendEntriesEvent) {
 				break
 			}
 		}
-		log.Printf("S%v 回溯日志, XTerm=%v, XIndex=%v", rf.me, entry.Term, e.reply.XIndex)
+		DPrintf("S%v 回溯日志, XTerm=%v, XIndex=%v", rf.me, entry.Term, e.reply.XIndex)
 		return
 	}
 
@@ -763,7 +763,7 @@ func (rf *Raft) AppendEntriesHandler(e AppendEntriesEvent) {
 		// 经历了删除、追加日志，重新计算最新日志 index
 		latestLogIndex, _ = rf.Log.LastEntry()
 	}
-	log.Printf("Follower S%v 追加日志后: %+v, latestLogIndex: %v", rf.me, rf.Log.Entries, latestLogIndex)
+	DPrintf("Follower S%v 追加日志后: %+v, latestLogIndex: %v", rf.me, rf.Log.Entries, latestLogIndex)
 	e.reply.Success = true
 	// 尝试提交日志
 	rf.followerCommitAndApplyLog(leaderCommitIndex, latestLogIndex)
@@ -778,12 +778,12 @@ func (rf *Raft) leaderCommitAndApplyLog(index, term int) {
 				majority++
 			}
 		}
-		log.Printf("leader S%v 追加日志响应 majority=%v", rf.me, majority)
+		DPrintf("leader S%v 追加日志响应 majority=%v", rf.me, majority)
 		// rf.commitIndex < index 是为了确保，达到 f+1 时更新了commitIndex，然后在剩余的响应回来时又来重置 commitIndex，这样在并发情况下可能存在问题
 		if majority > len(rf.peers)/2 {
 			// 提交追加的日志，即持久化
 			rf.commitIndex = index
-			log.Printf("leader S%v 提交日志 commitIndex=%v", rf.me, rf.commitIndex)
+			DPrintf("leader S%v 提交日志 commitIndex=%v", rf.me, rf.commitIndex)
 			// 尝试应用到状态机
 			rf.applyLog()
 		}
@@ -793,7 +793,7 @@ func (rf *Raft) leaderCommitAndApplyLog(index, term int) {
 func (rf *Raft) followerCommitAndApplyLog(leaderCommitIndex, latestLogIndex int) {
 	if rf.commitIndex < leaderCommitIndex {
 		rf.commitIndex = min(leaderCommitIndex, latestLogIndex)
-		log.Printf("Follower S%v 提交日志 commitIndex=%+v, entries=%+v", rf.me, rf.commitIndex, rf.Log.Entries)
+		DPrintf("Follower S%v 提交日志 commitIndex=%+v, entries=%+v", rf.me, rf.commitIndex, rf.Log.Entries)
 		rf.applyLog()
 	}
 }
@@ -802,8 +802,8 @@ func (rf *Raft) followerCommitAndApplyLog(leaderCommitIndex, latestLogIndex int)
 func (rf *Raft) applyLog() {
 	// 只要 commitIndex > lastApplied，就可以应用到状态机
 	if rf.commitIndex > rf.lastApplied {
-		//log.Printf("S%v 开始应用日志, 现有 logs: %+v, lastApplied=%v, commitIndex=%v", rf.me, rf.Log.Entries, rf.lastApplied, rf.commitIndex)
-		log.Printf("S%v 开始应用日志, lastApplied=%v, commitIndex=%v", rf.me, rf.lastApplied, rf.commitIndex)
+		//DPrintf("S%v 开始应用日志, 现有 logs: %+v, lastApplied=%v, commitIndex=%v", rf.me, rf.Log.Entries, rf.lastApplied, rf.commitIndex)
+		DPrintf("S%v 开始应用日志, lastApplied=%v, commitIndex=%v", rf.me, rf.lastApplied, rf.commitIndex)
 		// 循环应用，因为不支持批量应用
 		willApply := rf.lastApplied + 1
 		// 截取日志
@@ -813,13 +813,13 @@ func (rf *Raft) applyLog() {
 			for index, entry := range entries {
 				//msg := raftapi.ApplyMsg{CommandValid: true, Command: entry.Command, CommandIndex: index + startIndex}
 				rf.applyEvents <- LogEvent{isSnapshot: false, index: index + startIndex, command: entry.Command}
-				//log.Printf("S%v 应用日志: msg=%+v", rf.me, msg)
+				//DPrintf("S%v 应用日志: msg=%+v", rf.me, msg)
 			}
 		}()
 		// 重要!! 直接更新 lastApplied，否则上面的计算+协程优化没有意义
 		rf.lastApplied = rf.commitIndex
-		log.Printf("S%v 应用日志: %+v, lastApplied=%v, commitIndex=%v", rf.me, entries, rf.lastApplied, rf.commitIndex)
-		//log.Printf("S%v 应用日志: lastApplied=%v, commitIndex=%v", rf.me, rf.lastApplied, rf.commitIndex)
+		DPrintf("S%v 应用日志: %+v, lastApplied=%v, commitIndex=%v", rf.me, entries, rf.lastApplied, rf.commitIndex)
+		//DPrintf("S%v 应用日志: lastApplied=%v, commitIndex=%v", rf.me, rf.lastApplied, rf.commitIndex)
 	}
 }
 
@@ -874,7 +874,7 @@ func (rf *Raft) InstallSnapshotHandler(e InstallSnapshotEvent) {
 	rf.state = Follower
 	rf.commitIndex = e.args.LastIncludedIndex
 	rf.lastApplied = e.args.LastIncludedIndex
-	log.Printf("follower S%v 安装快照: LastIncludedTerm=%v, LastIncludedIndex=%v, entries=%+v", rf.me, e.args.LastIncludedTerm, e.args.LastIncludedIndex, rf.Log.Entries)
+	DPrintf("follower S%v 安装快照: LastIncludedTerm=%v, LastIncludedIndex=%v, entries=%+v", rf.me, e.args.LastIncludedTerm, e.args.LastIncludedIndex, rf.Log.Entries)
 
 	// 8.Reset state machine using Snapshot contents (and load Snapshot’s cluster configuration)
 	rf.applySnapshot()
@@ -924,12 +924,12 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 	if rf.state != Leader || rf.killed() {
 		return -1, -1, false
 	}
-	log.Printf("Leader S%v 收到 command: %+v", rf.me, command)
+	DPrintf("Leader S%v 收到 command: %+v", rf.me, command)
 	isLeader = true
 	entry := LogEntry{rf.CurrentTerm, command}
 	// 立即追加日志
 	index, term = rf.AppendEntry(entry)
-	//log.Printf("leader S%v: 服务器追加日志后: %+v", rf.me, rf.Log.Entries)
+	//DPrintf("leader S%v: 服务器追加日志后: %+v", rf.me, rf.Log.Entries)
 	return index, term, isLeader
 }
 
@@ -1028,7 +1028,7 @@ func (rf *Raft) applierLoop() {
 				for k := range pendingMsg {
 					if k <= lastApplied {
 						delete(pendingMsg, k)
-						log.Printf("S%v 清理挂起的日志 index=%v", rf.me, k)
+						DPrintf("S%v 清理挂起的日志 index=%v", rf.me, k)
 					}
 				}
 			} else {
@@ -1051,7 +1051,7 @@ func (rf *Raft) applierLoop() {
 				if lastApplied+1 == event.index {
 					rf.applyCh <- msg
 					lastApplied = index
-					log.Printf("S%v 应用日志: index=%v command=%v", rf.me, index, command)
+					DPrintf("S%v 应用日志: index=%v command=%v", rf.me, index, command)
 					// 先应用前面的日志
 					lastApplied = rf.applyPending(lastApplied, pendingMsg)
 				} else {
@@ -1073,7 +1073,7 @@ func (rf *Raft) applyPending(lastApplied int, pendingMsg map[int]raftapi.ApplyMs
 		}
 		lastApplied++
 		rf.applyCh <- msg
-		log.Printf("S%v 应用挂起的日志: index=%v command=%v", rf.me, msg.CommandIndex, msg.Command)
+		DPrintf("S%v 应用挂起的日志: index=%v command=%v", rf.me, msg.CommandIndex, msg.Command)
 		delete(pendingMsg, lastApplied)
 	}
 }

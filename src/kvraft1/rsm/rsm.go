@@ -1,7 +1,6 @@
 package rsm
 
 import (
-	"log"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,7 +23,7 @@ type Op struct {
 	Req     any
 	Rep     any
 	Term    int
-	repChan chan Op
+	RepChan chan Op
 }
 
 // A server (i.e., ../server.go) that wants to replicate itself calls
@@ -103,29 +102,29 @@ func (rsm *RSM) Submit(req any) (rpc.Err, any) {
 		Me:  rsm.me,
 		Id:  atomic.AddInt64(&rsm.seq, 1),
 		Req: req, Term: term,
-		repChan: make(chan Op, 1),
+		RepChan: make(chan Op, 1),
 	}
 	_, term, isLeader = rsm.rf.Start(op)
 
 	checkTerm := term
 	killed := false
 	for !killed && isLeader && term == checkTerm {
-		log.Printf("RSM%v Submit op=%+v", rsm.me, op)
+		DPrintf("RSM%v Submit op=%+v", rsm.me, op)
 		select {
-		case res, ok := <-op.repChan:
+		case res, ok := <-op.RepChan:
 			// 读取 applyChannel
 			if ok {
-				log.Printf("RSM%v read req=%+v, rep=%+v", rsm.me, res.Req, res.Rep)
+				DPrintf("RSM%v read req=%+v, rep=%+v", rsm.me, res.Req, res.Rep)
 				return rpc.OK, res.Rep
 			}
 		case <-rsm.noticeChan:
 			killed = true
 		case <-time.After(time.Second):
-			log.Printf("RSM%v read res超时", rsm.me)
+			DPrintf("RSM%v read res超时", rsm.me)
 		}
 		checkTerm, isLeader = rsm.rf.GetState()
 	}
-	log.Printf("RSM%v 不再是 leader", rsm.me)
+	DPrintf("RSM%v 不再是 leader", rsm.me)
 	return rpc.ErrWrongLeader, nil // i'm dead, try another server.
 }
 
@@ -145,7 +144,7 @@ func (rsm *RSM) reader() {
 
 			if _, isLeader := rsm.rf.GetState(); isLeader {
 				go func() {
-					op.repChan <- Op{Me: op.Me, Id: op.Id, Req: op.Req, Rep: rep, Term: op.Term}
+					op.RepChan <- Op{Me: op.Me, Id: op.Id, Req: op.Req, Rep: rep, Term: op.Term}
 				}()
 			}
 		} else {
