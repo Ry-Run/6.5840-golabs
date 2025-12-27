@@ -8,7 +8,6 @@ import (
 	"6.5840/labgob"
 	"6.5840/labrpc"
 	"6.5840/tester1"
-
 )
 
 type KVServer struct {
@@ -17,6 +16,12 @@ type KVServer struct {
 	rsm  *rsm.RSM
 
 	// Your definitions here.
+	KV map[string]VerAndVal
+}
+
+type VerAndVal struct {
+	Val string
+	Ver rpc.Tversion
 }
 
 // To type-cast req to the right type, take a look at Go's type switches or type
@@ -26,28 +31,93 @@ type KVServer struct {
 // https://go.dev/tour/methods/15
 func (kv *KVServer) DoOp(req any) any {
 	// Your code here
-	return nil
+	var rep any
+	switch t := req.(type) {
+	case rpc.GetArgs:
+		rep = kv.DoGet(t)
+	case rpc.PutArgs:
+		rep = kv.DoPut(t)
+	default:
+		DPrintf("req type is %v", t)
+	}
+	return rep
+}
+
+func (kv *KVServer) DoGet(req rpc.GetArgs) rpc.GetReply {
+	reply := rpc.GetReply{}
+
+	verAndVal, ok := kv.KV[req.Key]
+	if !ok {
+		reply.Err = rpc.ErrNoKey
+		return reply
+	}
+	reply.Value = verAndVal.Val
+	reply.Version = verAndVal.Ver
+	reply.Err = rpc.OK
+	return reply
+}
+
+func (kv *KVServer) DoPut(req rpc.PutArgs) rpc.PutReply {
+	reply := rpc.PutReply{}
+
+	verAndVal, ok := kv.KV[req.Key]
+	if !ok && req.Version == 0 {
+		// key 不存在 && 请求的 version 没有存过
+		kv.KV[req.Key] = VerAndVal{req.Value, 1}
+		reply.Err = rpc.OK
+	} else if !ok && req.Version != 0 {
+		// key 不存在 && 请求的 version 存在问题（之前可能存在，但现在不存在）
+		reply.Err = rpc.ErrNoKey
+	} else if ok && req.Version == verAndVal.Ver {
+		// key 存在 && version 匹配
+		kv.KV[req.Key] = VerAndVal{req.Value, req.Version + 1}
+		reply.Err = rpc.OK
+	} else {
+		// key 存在 && version 不匹配
+		reply.Err = rpc.ErrVersion
+	}
+	return reply
 }
 
 func (kv *KVServer) Snapshot() []byte {
 	// Your code here
+	// Snapshot kv 数据
 	return nil
 }
 
 func (kv *KVServer) Restore(data []byte) {
 	// Your code here
+	// data 恢复 Snapshot 到 kv 里
+
 }
 
 func (kv *KVServer) Get(args *rpc.GetArgs, reply *rpc.GetReply) {
 	// Your code here. Use kv.rsm.Submit() to submit args
 	// You can use go's type casts to turn the any return value
-	// of Submit() into a GetReply: rep.(rpc.GetReply)
+	// of Submit() into a GetReply: getRep.(rpc.GetReply)
+	// 防止读到旧数据，因为 get 可能发送到旧 leader 上，新 leader 已经更新了该 key
+	err, getRep := kv.rsm.Submit(*args)
+	switch err {
+	case rpc.OK:
+		rep := getRep.(rpc.GetReply)
+		reply.Err, reply.Version, reply.Value = rep.Err, rep.Version, rep.Value
+	case rpc.ErrWrongLeader:
+		reply.Err = err
+	}
 }
 
 func (kv *KVServer) Put(args *rpc.PutArgs, reply *rpc.PutReply) {
 	// Your code here. Use kv.rsm.Submit() to submit args
 	// You can use go's type casts to turn the any return value
-	// of Submit() into a PutReply: rep.(rpc.PutReply)
+	// of Submit() into a PutReply: putRep.(rpc.PutReply)
+	err, putRep := kv.rsm.Submit(*args)
+	switch err {
+	case rpc.OK:
+		rep := putRep.(rpc.PutReply)
+		reply.Err = rep.Err
+	case rpc.ErrWrongLeader:
+		reply.Err = err
+	}
 }
 
 // the tester calls Kill() when a KVServer instance won't
@@ -78,7 +148,7 @@ func StartKVServer(servers []*labrpc.ClientEnd, gid tester.Tgid, me int, persist
 	labgob.Register(rpc.GetArgs{})
 
 	kv := &KVServer{me: me}
-
+	kv.KV = make(map[string]VerAndVal)
 
 	kv.rsm = rsm.MakeRSM(servers, me, persister, maxraftstate, kv)
 	// You may need initialization code here.
