@@ -109,16 +109,17 @@ func (rsm *RSM) Submit(req any) (rpc.Err, any) {
 	checkTerm := term
 	killed := false
 	for !killed && isLeader && term == checkTerm {
-		DPrintf("RSM%v Submit op=%+v", rsm.me, op)
+		DPrintf("RSM%v start Submit op=%+v", rsm.me, op)
 		select {
 		case res, ok := <-op.RepChan:
 			// 读取 applyChannel
 			if ok {
-				DPrintf("RSM%v read req=%+v, rep=%+v", rsm.me, res.Req, res.Rep)
+				DPrintf("RSM%v Submited req=%+v, rep=%+v, Id=%v", rsm.me, res.Req, res.Rep, res.Id)
 				return rpc.OK, res.Rep
 			}
 		case <-rsm.noticeChan:
 			killed = true
+			DPrintf("RSM%v raft 关闭", rsm.me)
 		case <-time.After(time.Second):
 			DPrintf("RSM%v read res超时", rsm.me)
 		}

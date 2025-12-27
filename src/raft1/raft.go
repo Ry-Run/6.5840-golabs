@@ -63,6 +63,9 @@ type Raft struct {
 
 	// 快照
 	Snap Snapshot
+
+	// 有日志立即触发同步日志
+	replicateTrigger chan struct{}
 }
 
 type State int
@@ -684,8 +687,11 @@ func (rf *Raft) replicateLog(peer int) {
 			// 如果有日志需要复制，立即继续处理下一个日志
 			continue
 		} else {
-			// 如果没有日志需要复制，等待心跳间隔
-			<-heartbeatTicker.C // 阻塞 x 毫秒后 heartbeatTicker 发出信号
+			select {
+			case <-rf.replicateTrigger:
+				continue
+			case <-heartbeatTicker.C: // 如果没有日志需要复制，等待心跳间隔
+			}
 		}
 	}
 }
@@ -929,6 +935,11 @@ func (rf *Raft) Start(command interface{}) (int, int, bool) {
 	entry := LogEntry{rf.CurrentTerm, command}
 	// 立即追加日志
 	index, term = rf.AppendEntry(entry)
+	// 通知复制协程立即提交日志
+	select {
+	case rf.replicateTrigger <- struct{}{}:
+	default:
+	}
 	//DPrintf("leader S%v: 服务器追加日志后: %+v", rf.me, rf.Log.Entries)
 	return index, term, isLeader
 }
@@ -946,7 +957,6 @@ func (rf *Raft) Kill() {
 	atomic.StoreInt32(&rf.dead, 1)
 	// Your code here, if desired.
 	close(rf.timerStopChan)
-	close(rf.applyCh)
 	if rf.electionTimer != nil {
 		rf.electionTimer.Stop()
 	}
@@ -1059,6 +1069,7 @@ func (rf *Raft) applierLoop() {
 				}
 			}
 		case <-rf.timerStopChan:
+			close(rf.applyCh)
 			return
 		}
 	}
@@ -1135,6 +1146,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.lastApplied = 0
 	rf.nextIndex = make([]int, len(peers))
 	rf.matchIndex = make([]int, len(peers))
+	rf.replicateTrigger = make(chan struct{}, 1)
 	for i, _ := range rf.peers {
 		rf.nextIndex[i] = rf.Log.Index0 + 1
 		rf.matchIndex[i] = 0
