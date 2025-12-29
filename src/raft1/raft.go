@@ -273,6 +273,12 @@ func (rf *Raft) Snapshot(index int, snapshot []byte) {
 	rf.mu.Lock()
 	defer rf.mu.Unlock()
 
+	// ApplyMsg 处理滞后，等到触发快照时，日志已被follower的快照截断
+	if index <= rf.Log.Index0 {
+		log.Printf("S%v 拒绝制作快照: log: %v, index=%v, index0=%v", rf.me, rf.Log.Entries, index, rf.Log.Index0)
+		return
+	}
+
 	// 记录快照元信息
 	rf.Snap.Snapshot = snapshot
 	rf.Snap.LastIncludedIndex = index
@@ -293,13 +299,6 @@ func (rf *Raft) applySnapshot() {
 	index := rf.Snap.LastIncludedIndex
 
 	if snapshot != nil && len(snapshot) > 0 {
-		//msg := raftapi.ApplyMsg{
-		//	SnapshotValid: true,
-		//	Snapshot:      snapshot,
-		//	SnapshotTerm:  term,
-		//	SnapshotIndex: index,
-		//}
-		//rf.applyEvents <- LogEvent{true, msg}
 		go func() {
 			rf.applyEvents <- LogEvent{isSnapshot: true, snapshot: snapshot, lastIncludedTerm: term, lastIncludedIndex: index}
 		}()
@@ -651,9 +650,17 @@ func (rf *Raft) replicateLog(peer int) {
 		} else {
 			conflictTerm := reply.XTerm
 			if conflictTerm == -1 {
-				// case 3: Follower 的日志太短
-				rf.nextIndex[peer] = max(reply.XLen, 1)
-				DPrintf("Leader S%v 设置 S%v 的 nextIndex=%v", rf.me, peer, max(reply.XLen, 1))
+				// case 3: prevLogIndex 超出 Follower 日志范围
+				var peerNextIndex int
+				if reply.XLen > 0 {
+					// Follower 的日志太短
+					peerNextIndex = max(reply.XLen, 1)
+					rf.nextIndex[peer] = peerNextIndex
+				} else {
+					peerNextIndex = reply.XIndex
+					rf.nextIndex[peer] = peerNextIndex
+				}
+				DPrintf("Leader S%v 设置 S%v 的 nextIndex=%v", rf.me, peer, peerNextIndex)
 			} else {
 				peerNextIndex := -1
 				for i := len(rf.Log.Entries); i > 0; i-- {
@@ -727,6 +734,14 @@ func (rf *Raft) AppendEntriesHandler(e AppendEntriesEvent) {
 	// 只要收到有效任期的 AppendEntries，就应该重置选举计时器
 	rf.resetElectionTimer(250, 400)
 
+	// 避免follower自己裁剪快照后，导致了它自己的index0被推进，然后 rf.Log.isSameLogEntry(prevLogIndex, prevLogTerm) 得到false，prevLogIndex - rf.Log.Index0得出越界的下标
+	if prevLogIndex < rf.Log.Index0 {
+		e.reply.Success = false
+		e.reply.XIndex = rf.Log.Index0 + 1
+		e.reply.XTerm = -1
+		return
+	}
+
 	if !rf.Log.isSameLogEntry(prevLogIndex, prevLogTerm) {
 		DPrintf("S%v 日志不一致，entries=%+v", rf.me, rf.Log.Entries)
 		e.reply.Success = false
@@ -744,14 +759,11 @@ func (rf *Raft) AppendEntriesHandler(e AppendEntriesEvent) {
 		entry := rf.Log.getEntry(prevLogIndex)
 		ConflictTerm := entry.Term
 		e.reply.XTerm = ConflictTerm
-		for i := prevLogIndex - rf.Log.Index0; i >= 0; i-- {
+		for i := prevLogIndex - rf.Log.Index0; i > 0; i-- {
 			DPrintf("S%v 回溯日志, i=%v, entry=%v, PrevLogTerm=%v", rf.me, i, entry, prevLogTerm)
 			//DPrintf("S%v 回溯日志, i=%v,  =%v", rf.me, i, prevLogTerm)
 			if entries[i-1].Term != ConflictTerm {
 				e.reply.XIndex = i + rf.Log.Index0
-				// 立即删除冲突的日志
-				prevLogRelativeIndex := e.reply.XIndex - rf.Log.Index0
-				rf.Log.Entries = entries[:prevLogRelativeIndex]
 				break
 			}
 		}
@@ -871,7 +883,7 @@ func (rf *Raft) InstallSnapshotHandler(e InstallSnapshotEvent) {
 	// 7.Discard the entire log
 	rf.Log.Entries = []LogEntry{{Term: e.args.LastIncludedTerm}}
 	// 更新 index0
-	rf.Log.Index0 = e.args.LastIncludedIndex // todo 应用日志时，先查看信号量是否有快照在安装，如果有，就返回，没有就安装
+	rf.Log.Index0 = e.args.LastIncludedIndex
 	// 持久化
 	rf.persist()
 	// 重置选举超时
@@ -1003,9 +1015,8 @@ func (rf *Raft) eventLoop() {
 	}
 }
 
-func (rf *Raft) applierLoop() {
+func (rf *Raft) applierLoop(lastApplied int) {
 	DPrintf("S%v 开始 applierLoop", rf.me)
-	var lastApplied int
 	pendingMsg := make(map[int]raftapi.ApplyMsg, 1000)
 
 	for !rf.killed() {
@@ -1162,11 +1173,7 @@ func Make(peers []*labrpc.ClientEnd, me int,
 	rf.Snap.Snapshot = persister.ReadSnapshot()
 	rf.applyEvents = make(chan LogEvent, 1000)
 
-	go rf.applierLoop()
-
-	// 安装快照
-	rf.applySnapshot()
-
+	go rf.applierLoop(rf.lastApplied)
 	go rf.eventLoop()
 
 	return rf
