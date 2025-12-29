@@ -1,6 +1,7 @@
 package kvraft
 
 import (
+	"bytes"
 	"sync/atomic"
 
 	"6.5840/kvraft1/rsm"
@@ -82,13 +83,21 @@ func (kv *KVServer) DoPut(req rpc.PutArgs) rpc.PutReply {
 func (kv *KVServer) Snapshot() []byte {
 	// Your code here
 	// Snapshot kv 数据
-	return nil
+	w := new(bytes.Buffer)
+	e := labgob.NewEncoder(w)
+	e.Encode(kv.KV)
+	return w.Bytes()
 }
 
 func (kv *KVServer) Restore(data []byte) {
 	// Your code here
 	// data 恢复 Snapshot 到 kv 里
-
+	r := bytes.NewBuffer(data)
+	d := labgob.NewDecoder(r)
+	if d.Decode(&kv.KV) != nil {
+		DPrintf("%v couldn't decode counter", kv.me)
+	}
+	DPrintf("KVServer%v: KV=%+v", kv.me, kv.KV)
 }
 
 func (kv *KVServer) Get(args *rpc.GetArgs, reply *rpc.GetReply) {
@@ -152,5 +161,11 @@ func StartKVServer(servers []*labrpc.ClientEnd, gid tester.Tgid, me int, persist
 
 	kv.rsm = rsm.MakeRSM(servers, me, persister, maxraftstate, kv)
 	// You may need initialization code here.
+
+	// 从快照上恢复 KV
+	snapshot := persister.ReadSnapshot()
+	if len(snapshot) > 0 {
+		kv.Restore(snapshot)
+	}
 	return []tester.IService{kv, kv.rsm.Raft()}
 }

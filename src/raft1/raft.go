@@ -275,7 +275,7 @@ func (rf *Raft) Snapshot(index int, snapshot []byte) {
 
 	// ApplyMsg 处理滞后，等到触发快照时，日志已被follower的快照截断
 	if index <= rf.Log.Index0 {
-		log.Printf("S%v 拒绝制作快照: log: %v, index=%v, index0=%v", rf.me, rf.Log.Entries, index, rf.Log.Index0)
+		DPrintf("S%v 拒绝制作快照: log: %v, index=%v, index0=%v", rf.me, rf.Log.Entries, index, rf.Log.Index0)
 		return
 	}
 
