@@ -25,6 +25,11 @@ type ShardCtrler struct {
 	// Your data here.
 }
 
+const (
+	Cfg     = "cfg"
+	NextCfg = "nextCfg"
+)
+
 // Make a ShardCltler, which stores its state in a kvsrv.
 func MakeShardCtrler(clnt *tester.Clnt) *ShardCtrler {
 	sck := &ShardCtrler{clnt: clnt}
@@ -38,6 +43,17 @@ func MakeShardCtrler(clnt *tester.Clnt) *ShardCtrler {
 // controller. In part A, this method doesn't need to do anything. In
 // B and C, this method implements recovery.
 func (sck *ShardCtrler) InitController() {
+	cfg := sck.Query()
+	nextCfg := sck.getCfg(NextCfg)
+
+	if cfg == nil || nextCfg == nil {
+		return
+	}
+
+	// 意味着上次的 ChangeConfigTo 失败了，现在重试
+	if cfg.Num < nextCfg.Num {
+		sck.ChangeConfigTo(nextCfg)
+	}
 }
 
 // Called once by the tester to supply the first configuration.  You
@@ -48,7 +64,7 @@ func (sck *ShardCtrler) InitController() {
 func (sck *ShardCtrler) InitConfig(cfg *shardcfg.ShardConfig) {
 	// Your code here
 	s := cfg.String()
-	sck.Put("cfg", s, 0)
+	sck.Put(Cfg, s, 0)
 }
 
 // Called by the tester to ask the controller to change the
@@ -64,6 +80,9 @@ new={"Num":2,"Shards":[2,2,2,2,2,2,1,1,1,1,1,1],"Groups":{"1":["server-1-0","ser
 */
 func (sck *ShardCtrler) ChangeConfigTo(new *shardcfg.ShardConfig) {
 	// Your code here.
+	// 为了实现 ChangeConfigTo 的容错，先把新配置放进 kv
+	sck.putCfg(NextCfg, *new)
+
 	// 获取旧配置
 	old := sck.Query()
 	if old == nil {
@@ -118,21 +137,28 @@ func (sck *ShardCtrler) ChangeConfigTo(new *shardcfg.ShardConfig) {
 	}
 	// 4.更新 KV
 	wg.Wait()
-	sck.updateCfg(*new)
+	sck.putCfg(Cfg, *new)
 }
 
 // Return the current configuration
 func (sck *ShardCtrler) Query() *shardcfg.ShardConfig {
 	// Your code here.
-	if val, _, err := sck.Get("cfg"); err != rpc.ErrNoKey {
+	if val, _, err := sck.Get(Cfg); err != rpc.ErrNoKey {
 		return shardcfg.FromString(val)
 	}
 	return nil
 }
 
-func (sck *ShardCtrler) updateCfg(cfg shardcfg.ShardConfig) {
-	DPrintf("updateCfg: num=%d groups=%d", cfg.Num, len(cfg.Groups))
+func (sck *ShardCtrler) putCfg(key string, cfg shardcfg.ShardConfig) {
+	DPrintf("putCfg: key=%v, num=%d groups=%d", key, cfg.Num, len(cfg.Groups))
 	s := cfg.String()
-	_, version, _ := sck.Get("cfg")
-	sck.Put("cfg", s, version)
+	_, version, _ := sck.Get(key)
+	sck.Put(key, s, version)
+}
+
+func (sck *ShardCtrler) getCfg(key string) *shardcfg.ShardConfig {
+	if val, _, err := sck.Get(key); err != rpc.ErrNoKey {
+		return shardcfg.FromString(val)
+	}
+	return nil
 }
