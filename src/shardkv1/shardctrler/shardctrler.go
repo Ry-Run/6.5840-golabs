@@ -5,13 +5,15 @@ package shardctrler
 //
 
 import (
+	"sync"
 
 	"6.5840/kvsrv1"
+	"6.5840/kvsrv1/rpc"
 	"6.5840/kvtest1"
 	"6.5840/shardkv1/shardcfg"
+	"6.5840/shardkv1/shardgrp"
 	"6.5840/tester1"
 )
-
 
 // ShardCtrler for the controller and kv clerk.
 type ShardCtrler struct {
@@ -42,23 +44,95 @@ func (sck *ShardCtrler) InitController() {
 // can marshal ShardConfig into a string using shardcfg.String(), and
 // then Put it in the kvsrv for the controller at version 0.  You can
 // pick the key to name the configuration.  The initial configuration
-// lists shardgrp shardcfg.Gid1 for all shards.
+// lists shardgrp shardcfg.Gid1 for all shards. 初始配置：所有 shard 都归 shardcfg.Gid1 管
 func (sck *ShardCtrler) InitConfig(cfg *shardcfg.ShardConfig) {
 	// Your code here
+	s := cfg.String()
+	sck.Put("cfg", s, 0)
 }
 
 // Called by the tester to ask the controller to change the
 // configuration from the current one to new.  While the controller
 // changes the configuration it may be superseded by another
-// controller.
+// controller. 旧的ChangeConfigTo没有做完，可能就会来新的，应该避免新的被旧的覆盖 ShardConfig.Num
+/**
+一个组代表一个 raft 集群，一个 raft 集群负责管理多个 share，需要把归属发生变化的 shard 从旧 group 迁移到新 group
+
+old={"Num":1,"Shards":[1,1,1,1,1,1,1,1,1,1,1,1],"Groups":{"1":["server-1-0","server-1-1","server-1-2"]}}
+=> 前 6 个归新增的 group2，后六个依旧归 group1
+new={"Num":2,"Shards":[2,2,2,2,2,2,1,1,1,1,1,1],"Groups":{"1":["server-1-0","server-1-1","server-1-2"],"2":["server-2-0","server-2-1","server-2-2"]}}
+*/
 func (sck *ShardCtrler) ChangeConfigTo(new *shardcfg.ShardConfig) {
 	// Your code here.
-}
+	// 获取旧配置
+	old := sck.Query()
+	if old == nil {
+		return
+	}
+	moved := 0
+	for idx, nGid := range new.Shards {
+		if nGid != old.Shards[idx] {
+			moved++
+		}
+	}
+	DPrintf("ChangeConfigTo: old=%d new=%d moved=%d groups=%d", old.Num, new.Num, moved, len(new.Groups))
 
+	// 检查组变化
+	var wg sync.WaitGroup
+	for idx, nGid := range new.Shards {
+		oGid := old.Shards[idx]
+		if nGid == oGid {
+			continue
+		}
+
+		wg.Add(1)
+		go func(out tester.Tgid, in tester.Tgid, shard shardcfg.Tshid) {
+			defer wg.Done()
+			num := new.Num
+			DPrintf("ShardMove start: shard=%d num=%d from=%d to=%d", shard, num, out, in)
+			// 旧 shard 归属集群
+			oGroupClerk := shardgrp.MakeClerk(sck.clnt, old.Groups[out])
+			// 新 shard 归属集群
+			nGroupClerk := shardgrp.MakeClerk(sck.clnt, new.Groups[in])
+			// 1.FreezeShard 旧分片组的分片
+			state, _ := oGroupClerk.FreezeShard(shard, num)
+			// 2.InstallShard 到新分片组
+			nGroupClerk.InstallShard(shard, state, num)
+			// 3.DeleteShard 旧分片组的分片
+			oGroupClerk.DeleteShard(shard, num)
+			DPrintf("ShardMove done: shard=%d num=%d from=%d to=%d", shard, num, out, in)
+		}(oGid, nGid, shardcfg.Tshid(idx))
+
+		//num := new.Num
+		//shard := shardcfg.Tshid(idx)
+		//// 旧 shard 归属集群
+		//oGroupClerk := shardgrp.MakeClerk(sck.clnt, old.Groups[oGid])
+		//// 新 shard 归属集群
+		//nGroupClerk := shardgrp.MakeClerk(sck.clnt, new.Groups[nGid])
+		//// 1.FreezeShard 旧分片组的分片
+		//state, _ := oGroupClerk.FreezeShard(shard, num)
+		//// 2.InstallShard 到新分片组
+		//nGroupClerk.InstallShard(shard, state, num)
+		//// 3.DeleteShard 旧分片组的分片
+		//oGroupClerk.DeleteShard(shard, num)
+	}
+	// 4.更新 KV
+	wg.Wait()
+	sck.updateCfg(*new)
+}
 
 // Return the current configuration
 func (sck *ShardCtrler) Query() *shardcfg.ShardConfig {
 	// Your code here.
+	if val, _, err := sck.Get("cfg"); err != rpc.ErrNoKey {
+		return shardcfg.FromString(val)
+	}
 	return nil
 }
 
+func (sck *ShardCtrler) updateCfg(cfg shardcfg.ShardConfig) {
+	DPrintf("updateCfg: num=%d groups=%d", cfg.Num, len(cfg.Groups))
+	s := cfg.String()
+	_, version, _ := sck.Get("cfg")
+	sck.Put("cfg", s, version)
+}

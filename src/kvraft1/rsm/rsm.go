@@ -122,6 +122,7 @@ func (rsm *RSM) Submit(req any) (rpc.Err, any) {
 			DPrintf("RSM%v raft 关闭", rsm.me)
 		case <-time.After(time.Second):
 			DPrintf("RSM%v read res超时", rsm.me)
+			break
 		}
 		checkTerm, isLeader = rsm.rf.GetState()
 	}

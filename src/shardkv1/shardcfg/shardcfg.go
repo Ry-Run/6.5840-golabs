@@ -36,7 +36,7 @@ func Key2Shard(key string) Tshid {
 // A configuration -- an assignment of shards to groups.
 // Please don't change this.
 type ShardConfig struct {
-	Num    Tnum                     // config number
+	Num    Tnum                     // config number 唯一的标识号
 	Shards [NShards]tester.Tgid     // shard -> gid
 	Groups map[tester.Tgid][]string // gid -> servers[]
 }
