@@ -278,22 +278,10 @@ func (kv *KVServer) FreezeShard(args *shardrpc.FreezeShardArgs, reply *shardrpc.
 	switch err {
 	case rpc.OK:
 		rep := freezeRep.(shardrpc.FreezeShardReply)
-		//shardMap := make(map[string]VerAndVal)
-		//kv.mu.Lock()
-		//for key, val := range kv.KV {
-		//	if kv.isSameShard(args.Shard, key) {
-		//		shardMap[key] = val
-		//	}
-		//}
-		//kv.mu.Unlock()
-		//w := new(bytes.Buffer)
-		//e := labgob.NewEncoder(w)
-		//e.Encode(shardMap)
-		//reply.State = w.Bytes()
 		reply.State = rep.State
 		reply.Num = rep.Num
 		reply.Err = rep.Err
-	case rpc.ErrWrongLeader, rpc.ErrWrongGroup:
+	case rpc.ErrWrongLeader:
 		reply.Err = err
 	}
 }
@@ -311,7 +299,7 @@ func (kv *KVServer) InstallShard(args *shardrpc.InstallShardArgs, reply *shardrp
 	case rpc.OK:
 		rep := freezeRep.(shardrpc.InstallShardReply)
 		reply.Err = rep.Err
-	case rpc.ErrWrongLeader, rpc.ErrWrongGroup:
+	case rpc.ErrWrongLeader:
 		reply.Err = err
 	}
 }
@@ -329,7 +317,7 @@ func (kv *KVServer) DeleteShard(args *shardrpc.DeleteShardArgs, reply *shardrpc.
 	case rpc.OK:
 		rep := freezeRep.(shardrpc.DeleteShardReply)
 		reply.Err = rep.Err
-	case rpc.ErrWrongLeader, rpc.ErrWrongGroup:
+	case rpc.ErrWrongLeader:
 		reply.Err = err
 	}
 }

@@ -134,11 +134,20 @@ func (sck *ShardCtrler) ChangeConfigTo(new *shardcfg.ShardConfig) {
 		// 新 shard 归属集群
 		nGroupClerk := shardgrp.MakeClerk(sck.clnt, new.Groups[nGid])
 		// 1.FreezeShard 旧分片组的分片
-		state, _ := oGroupClerk.FreezeShard(shard, num)
+		state, err := oGroupClerk.FreezeShard(shard, num)
+		if err != rpc.OK {
+			return
+		}
 		// 2.InstallShard 到新分片组
-		nGroupClerk.InstallShard(shard, state, num)
+		err = nGroupClerk.InstallShard(shard, state, num)
+		if err != rpc.OK {
+			return
+		}
 		// 3.DeleteShard 旧分片组的分片
-		oGroupClerk.DeleteShard(shard, num)
+		err = oGroupClerk.DeleteShard(shard, num)
+		if err != rpc.OK {
+			return
+		}
 	}
 	// 4.更新 KV
 	//wg.Wait()

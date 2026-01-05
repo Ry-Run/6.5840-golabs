@@ -149,10 +149,15 @@ func (rsm *RSM) reader() {
 				rsm.rf.Snapshot(msg.CommandIndex, snapshot)
 			}
 
-			if _, isLeader := rsm.rf.GetState(); isLeader {
-				go func() {
-					op.RepChan <- Op{Me: op.Me, Id: op.Id, Req: op.Req, Rep: rep, Term: op.Term}
-				}()
+			// 只有本机发起的请求才需要通知本机的 Submit()。
+			// 由于 Op 会经过 gob 序列化，chan 字段在其他节点/重启后会变成 nil；
+			// 若在 leader 切换后误向 nil chan 发送，会永久阻塞并导致测试超时。
+			if op.RepChan != nil {
+				select {
+				case op.RepChan <- Op{Me: op.Me, Id: op.Id, Req: op.Req, Rep: rep, Term: op.Term}:
+				default:
+					// Submit() 可能已超时返回；避免阻塞 reader。
+				}
 			}
 		} else {
 			// 快照

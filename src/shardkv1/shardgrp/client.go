@@ -104,12 +104,18 @@ func (ck *Clerk) FreezeShard(s shardcfg.Tshid, num shardcfg.Tnum) ([]byte, rpc.E
 	reply := shardrpc.FreezeShardReply{}
 
 	len0 := len(ck.servers)
+	start := ck.leaderIndex
 	for {
 		ok := ck.clnt.Call(ck.servers[ck.leaderIndex], "KVServer.FreezeShard", &args, &reply)
 		if ok && reply.Err != rpc.ErrWrongLeader {
 			break
 		}
 		ck.leaderIndex = (ck.leaderIndex + 1) % len0
+		if ck.leaderIndex == start {
+			// 所有服务器都没能给出非 ErrWrongLeader 的回复（可能是无 leader 或组已下线）。
+			DPrintf("FreezeShard: 无 leader，返回 ErrWrongGroup shard=%d num=%d", s, num)
+			return nil, rpc.ErrWrongGroup
+		}
 	}
 	DPrintf("FreezeShard: shard=%d num=%d err=%v", s, num, reply.Err)
 	return reply.State, reply.Err
@@ -121,12 +127,17 @@ func (ck *Clerk) InstallShard(s shardcfg.Tshid, state []byte, num shardcfg.Tnum)
 	reply := shardrpc.InstallShardReply{}
 
 	len0 := len(ck.servers)
+	start := ck.leaderIndex
 	for {
 		ok := ck.clnt.Call(ck.servers[ck.leaderIndex], "KVServer.InstallShard", &args, &reply)
 		if ok && reply.Err != rpc.ErrWrongLeader {
 			break
 		}
 		ck.leaderIndex = (ck.leaderIndex + 1) % len0
+		if ck.leaderIndex == start {
+			DPrintf("InstallShard: 无 leader，返回 ErrWrongGroup shard=%d num=%d", s, num)
+			return rpc.ErrWrongGroup
+		}
 	}
 	DPrintf("InstallShard: shard=%d num=%d err=%v", s, num, reply.Err)
 	return reply.Err
@@ -138,12 +149,17 @@ func (ck *Clerk) DeleteShard(s shardcfg.Tshid, num shardcfg.Tnum) rpc.Err {
 	reply := shardrpc.DeleteShardReply{}
 
 	len0 := len(ck.servers)
+	start := ck.leaderIndex
 	for {
 		ok := ck.clnt.Call(ck.servers[ck.leaderIndex], "KVServer.DeleteShard", &args, &reply)
 		if ok && reply.Err != rpc.ErrWrongLeader {
 			break
 		}
 		ck.leaderIndex = (ck.leaderIndex + 1) % len0
+		if ck.leaderIndex == start {
+			DPrintf("DeleteShard: 无 leader，返回 ErrWrongGroup shard=%d num=%d", s, num)
+			return rpc.ErrWrongGroup
+		}
 	}
 	DPrintf("DeleteShard: shard=%d num=%d err=%v", s, num, reply.Err)
 	return reply.Err
